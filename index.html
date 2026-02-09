@@ -1,0 +1,304 @@
+<!doctype html>
+<html lang="ja">
+    <head>
+        <meta charset="UTF-8" />
+        <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
+        <meta name="apple-mobile-web-app-capable" content="yes" />
+        <title>iTunes Mobile Player</title>
+        <style>
+            :root {
+                --bg-color: #121212;
+                --accent-color: #1db954;
+                --text-main: #ffffff;
+                --text-sub: rgba(255, 255, 255, 0.7);
+                --scroll-padding: 12px;
+            }
+
+            body {
+                background-color: var(--bg-color);
+                color: var(--text-main);
+                font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;
+                margin: 0;
+                display: flex;
+                justify-content: center;
+                align-items: center;
+                height: 100vh;
+                overflow: hidden;
+                position: relative;
+            }
+
+            /* ぼかし背景 */
+            #bg-artwork {
+                position: fixed;
+                width: 100%;
+                height: 100%;
+                top: -50%;
+                left: -50%;
+                margin-top: 50%;
+                margin-left: 50%;
+
+                background-size: cover;
+                background-position: center;
+
+                filter: blur(120px) saturate(1.8);
+                transform: scale(2);
+                z-index: -1;
+                transition: background-image 0.8s ease-in-out;
+            }
+
+            .player-container {
+                width: 85%;
+                max-width: 400px;
+                text-align: center;
+                z-index: 1;
+            }
+
+            /* アートワーク */
+            .artwork-wrapper {
+                width: 100%;
+                aspect-ratio: 1 / 1;
+                margin-bottom: 40px;
+                display: flex;
+                justify-content: center;
+                align-items: center;
+            }
+
+            #artwork {
+                width: 100%;
+                height: 100%;
+                object-fit: cover;
+                border-radius: 12px;
+                box-shadow: 0 20px 60px rgba(0, 0, 0, 0.33);
+                background-color: #282828;
+                transform: scale(0.85);
+                transition: transform 0.6s cubic-bezier(0.34, 1.56, 0.64, 1);
+            }
+
+            .playing #artwork {
+                transform: scale(1);
+            }
+
+            /* 曲情報エリア */
+            .info {
+                margin-left: calc(var(--scroll-padding) * -1);
+                width: calc(100% + 16px);
+                text-align: left;
+            }
+
+            /* スクロール用コンテナ */
+            .scroll-window {
+                width: 100%;
+                overflow: hidden;
+                white-space: nowrap;
+                position: relative;
+                mask-image: linear-gradient(to right, transparent, black 5%, black 95%, transparent);
+            }
+
+            #title {
+                font-size: 1.6rem;
+                font-weight: 800;
+                margin: 0;
+                padding-left: var(--scroll-padding);
+                display: inline-block;
+            }
+
+            #artist {
+                font-size: 1.2rem;
+                color: var(--text-sub);
+                margin: 5px 0 0;
+                padding-left: var(--scroll-padding);
+                display: inline-block;
+            }
+
+            /* スクロールアニメーション */
+            .animate-scroll {
+                animation: marquee 24s linear infinite;
+            }
+
+            @keyframes marquee {
+                0% {
+                    transform: translateX(0);
+                }
+                12% {
+                    transform: translateX(0);
+                }
+                100% {
+                    transform: translateX(calc(-50% + (var(--scroll-padding) / 2)));
+                }
+            }
+
+            /* プログレスバー */
+            .progress-container {
+                margin-top: 35px;
+                width: 100%;
+            }
+
+            .bar-bg {
+                width: 100%;
+                height: 5px;
+                background: rgba(255, 255, 255, 0.2);
+                border-radius: 2px;
+                overflow: hidden;
+            }
+
+            #progress-bar {
+                width: 0%;
+                height: 100%;
+                background: #fff;
+                transition: width 0.3s ease-out;
+            }
+
+            .time-info {
+                display: flex;
+                justify-content: space-between;
+                font-size: 0.75rem;
+                color: var(--text-sub);
+                margin-top: 10px;
+            }
+        </style>
+    </head>
+    <body>
+        <div id="bg-artwork"></div>
+
+        <div class="player-container" id="player">
+            <div class="artwork-wrapper">
+                <img id="artwork" src="" alt="" />
+            </div>
+            <div class="info">
+                <div class="scroll-window">
+                    <div id="title">Loading...</div>
+                </div>
+                <div class="scroll-window">
+                    <div id="artist">-</div>
+                </div>
+            </div>
+            <div class="progress-container">
+                <div class="bar-bg">
+                    <div id="progress-bar"></div>
+                </div>
+                <div class="time-info">
+                    <span id="current-time">0:00</span>
+                    <span id="duration-time">0:00</span>
+                </div>
+            </div>
+        </div>
+
+        <script>
+            /**
+             * 秒数を「分:秒」の形式にフォーマットする
+             * @param {number} seconds - 秒数
+             * @returns {string} フォーマットされた文字列 (例: 3:05)
+             */
+            function formatTime(seconds) {
+                if (!seconds) return '0:00';
+                const m = Math.floor(seconds / 60);
+                const s = Math.floor(seconds % 60);
+                // 秒が10未満の場合は 0 を埋める（パディング）
+                return `${m}:${s < 10 ? '0' : ''}${s}`;
+            }
+
+            /**
+             * テキストがコンテナからはみ出している場合、ループアニメーションを適用する
+             * @param {HTMLElement} element - 対象の要素（タイトルやアーティスト名）
+             */
+            function handleMarquee(element) {
+                const container = element.parentElement;
+
+                // 計測を正確に行うため、一旦アニメーションを解除し、中身をリセット
+                element.classList.remove('animate-scroll');
+                element.innerText = element.innerText.split('　　　')[0];
+
+                // 要素の幅がコンテナの幅を超えているかチェック
+                if (element.offsetWidth > container.offsetWidth) {
+                    // シームレスなループを作るため、テキストを「元のテキスト + 余白 + 元のテキスト」の形にする
+                    const spacer = '　　　';
+                    element.innerText = element.innerText + spacer + element.innerText + spacer;
+                    // CSSアニメーション（animate-scroll）を適用
+                    element.classList.add('animate-scroll');
+                }
+            }
+
+            let lastTrackKey = ''; // 重複更新を避けるためのキャッシュ用変数
+
+            /**
+             * サーバーから最新の再生ステータスを取得し、UIを更新する
+             */
+            async function updateStatus() {
+                try {
+                    const res = await fetch('/api/status');
+                    const data = await res.json();
+
+                    // エラー時や曲情報が空の場合は何もしない
+                    if (data.state === 'error' || !data.title) return;
+
+                    // 曲名とアーティストを結合して現在の「一意のキー」を作成
+                    const currentTrackKey = data.title + data.artist;
+
+                    // 【最適化】曲が変わった時だけ実行する処理（DOM操作を最小限にする）
+                    if (currentTrackKey !== lastTrackKey) {
+                        const titleEl = document.getElementById('title');
+                        const artistEl = document.getElementById('artist');
+
+                        titleEl.innerText = data.title;
+                        artistEl.innerText = data.artist;
+
+                        // 長いタイトルへのスクロール処理を適用
+                        handleMarquee(titleEl);
+                        handleMarquee(artistEl);
+
+                        // アートワークの更新
+                        if (data.artworkUrl) {
+                            const url = `url('${data.artworkUrl}')`;
+                            document.getElementById('artwork').src = data.artworkUrl;
+                            // 背景のぼかし画像などにも適用
+                            document.getElementById('bg-artwork').style.backgroundImage = url;
+                        }
+                        lastTrackKey = currentTrackKey;
+                    }
+
+                    // 再生状態（1:再生中, 0:停止, 2:一時停止）に応じたクラスの切り替え
+                    // CSS側で .playing 時のスタイル（再生ボタンの形など）を制御することを想定
+                    if (data.playerState === 1) {
+                        document.getElementById('player').classList.add('playing');
+                    } else {
+                        document.getElementById('player').classList.remove('playing');
+                    }
+
+                    // プログレスバーの更新（現在位置 / 全体長さ * 100）
+                    const progress = (data.position / data.duration) * 100;
+                    document.getElementById('progress-bar').style.width = `${progress}%`;
+
+                    // 再生時間の数値表示を更新
+                    document.getElementById('current-time').innerText = formatTime(data.position);
+                    document.getElementById('duration-time').innerText = formatTime(data.duration);
+                } catch (e) {
+                    console.error('Fetch error:', e);
+                }
+            }
+
+            /**
+             * 全画面切り替え処理（モバイル向けダブルタップ）
+             */
+            let lastTap = 0;
+            document.addEventListener('touchend', (e) => {
+                const now = Date.now();
+                // 300ミリ秒以内の連続タップをダブルタップとみなす
+                if (now - lastTap < 300) {
+                    if (!document.fullscreenElement) {
+                        // 全画面表示を開始
+                        document.documentElement.requestFullscreen();
+                    } else {
+                        // 全画面表示を解除
+                        document.exitFullscreen();
+                    }
+                }
+                lastTap = now;
+            });
+
+            // 1秒ごとにステータスを確認
+            setInterval(updateStatus, 1000);
+            // 初回起動時にも実行
+            updateStatus();
+        </script>
+    </body>
+</html>
